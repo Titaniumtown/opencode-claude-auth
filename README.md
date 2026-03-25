@@ -80,11 +80,29 @@ Just run OpenCode. The plugin handles auth automatically — it reads your Claud
 The plugin checks these in order:
 
 1. macOS Keychain (all `Claude Code-credentials*` entries — multiple accounts are detected automatically)
-2. `~/.claude/.credentials.json` (fallback, works on all platforms)
+2. Linux/Windows: all `~/.claude` and `~/.claude-*` directories containing `.credentials.json`
+3. `~/.claude/.credentials.json` (single-account fallback, all platforms)
 
-## Multiple accounts (macOS)
+## Multiple accounts
+
+### macOS
 
 If you have [multiple Claude Code accounts](https://gist.github.com/KMJ-007/0979814968722051620461ab2aa01bf2) authenticated on macOS, the plugin detects all of them from the Keychain automatically. Each account is labeled by its subscription tier (Claude Pro, Claude Max, etc.).
+
+### Linux / Windows
+
+Claude Code supports multiple accounts via separate config directories. The plugin auto-discovers all `~/.claude` and `~/.claude-*` directories containing a `.credentials.json` file.
+
+To set up multiple accounts:
+
+1. Create separate directories for each account, for example `~/.claude-work/` and `~/.claude-personal/`.
+2. Authenticate each account by setting the `CLAUDE_CONFIG_DIR` environment variable before running the Claude CLI:
+   ```bash
+   CLAUDE_CONFIG_DIR=$HOME/.claude-work claude
+   ```
+   Note: Use `$HOME` instead of `~` to avoid tilde expansion issues in some environments.
+
+If `CLAUDE_CONFIG_DIR` is set when OpenCode starts, that account is used by default.
 
 To switch accounts:
 
@@ -173,6 +191,7 @@ export ANTHROPIC_ENABLE_1M_CONTEXT=true  # requires Claude Max
 - Injects Claude Code identity into system prompts via `experimental.chat.system.transform`
 - Sets required API headers (beta flags, billing, user-agent) with model-aware selection
 - On macOS, enumerates all `Claude Code-credentials*` Keychain entries and labels them by subscription tier
+- On Linux/Windows, scans `~/.claude` and `~/.claude-*` directories for credential files; supports `CLAUDE_CONFIG_DIR` for custom locations
 - Provides an account switcher via `opencode auth login` when multiple accounts are found; persists selection to `~/.local/share/opencode/claude-account-source.txt`
 - Syncs credentials to `auth.json` on startup and every 5 minutes as a fallback
 - On Windows, writes to both `%USERPROFILE%\.local\share\opencode\auth.json` and `%LOCALAPPDATA%\opencode\auth.json`

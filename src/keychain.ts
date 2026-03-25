@@ -1,7 +1,7 @@
 import { execSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { isAbsolute, join, resolve } from "node:path"
 import { log } from "./logger.ts"
 
 export interface ClaudeCredentials {
@@ -181,6 +181,64 @@ function readCredentialsFile(): ClaudeCredentials | null {
   }
 }
 
+function listCredentialDirectories(): string[] {
+  const home = homedir()
+  const dirs: string[] = []
+  const seen = new Set<string>()
+
+  try {
+    const entries = readdirSync(home)
+    for (const entry of entries) {
+      const name = typeof entry === "string" ? entry : entry.toString()
+      if (name !== ".claude" && !name.startsWith(".claude-")) continue
+      const full = resolve(home, name)
+      try {
+        if (!statSync(full).isDirectory()) continue
+      } catch {
+        continue
+      }
+      if (!existsSync(join(full, ".credentials.json"))) continue
+      seen.add(full)
+      dirs.push(full)
+    }
+  } catch {
+    // home directory unreadable
+  }
+
+  const primary = resolve(home, ".claude")
+  dirs.sort((a, b) => {
+    if (a === primary) return -1
+    if (b === primary) return 1
+    return a.localeCompare(b)
+  })
+
+  const configDirEnv = process.env.CLAUDE_CONFIG_DIR
+  if (configDirEnv) {
+    const resolved = resolve(configDirEnv)
+    if (seen.has(resolved)) {
+      const idx = dirs.indexOf(resolved)
+      if (idx > 0) {
+        dirs.splice(idx, 1)
+        dirs.unshift(resolved)
+      }
+    } else {
+      try {
+        if (
+          statSync(resolved).isDirectory() &&
+          existsSync(join(resolved, ".credentials.json"))
+        ) {
+          dirs.unshift(resolved)
+        }
+      } catch {
+        // invalid config dir
+      }
+    }
+  }
+
+  log("credential_dirs_list", { dirsFound: dirs })
+  return dirs
+}
+
 export function buildAccountLabels(credsList: ClaudeCredentials[]): string[] {
   const baseLabels = credsList.map((c) => {
     if (c.subscriptionType) {
@@ -205,10 +263,33 @@ export function buildAccountLabels(credsList: ClaudeCredentials[]): string[] {
 
 export function readAllClaudeAccounts(): ClaudeAccount[] {
   if (process.platform !== "darwin") {
-    const creds = readCredentialsFile()
-    if (!creds) return []
-    const [label] = buildAccountLabels([creds])
-    return [{ label, source: "file", credentials: creds }]
+    const credDirs = listCredentialDirectories()
+    const rawAccounts: Array<{
+      source: string
+      credentials: ClaudeCredentials
+    }> = []
+
+    for (const dir of credDirs) {
+      try {
+        const raw = readFileSync(join(dir, ".credentials.json"), "utf-8")
+        const creds = parseCredentials(raw)
+        if (creds) rawAccounts.push({ source: dir, credentials: creds })
+      } catch {
+        continue
+      }
+    }
+
+    if (rawAccounts.length === 0) {
+      const creds = readCredentialsFile()
+      if (creds) rawAccounts.push({ source: "file", credentials: creds })
+    }
+
+    const labels = buildAccountLabels(rawAccounts.map((a) => a.credentials))
+    return rawAccounts.map((a, i) => ({
+      label: labels[i],
+      source: a.source,
+      credentials: a.credentials,
+    }))
   }
 
   const services = listClaudeKeychainServices()
@@ -239,6 +320,14 @@ export function readAllClaudeAccounts(): ClaudeAccount[] {
 export function refreshAccount(source: string): ClaudeCredentials | null {
   if (source === "file") {
     return readCredentialsFile()
+  }
+  if (isAbsolute(source)) {
+    try {
+      const raw = readFileSync(join(source, ".credentials.json"), "utf-8")
+      return parseCredentials(raw)
+    } catch {
+      return null
+    }
   }
   const raw = readKeychainService(source)
   if (!raw) return null

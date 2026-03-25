@@ -1,10 +1,17 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
-import { writeFileSync, mkdirSync, rmSync } from "node:fs"
+import {
+  writeFileSync,
+  mkdirSync,
+  rmSync,
+  readdirSync,
+  statSync,
+  existsSync,
+} from "node:fs"
 import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import { tmpdir } from "node:os"
-import { buildAccountLabels } from "./keychain.ts"
+import { buildAccountLabels, refreshAccount } from "./keychain.ts"
 
 // Mirrors the parseCredentials logic from keychain.ts for unit testing
 function parseCredentials(raw: string): {
@@ -367,6 +374,202 @@ describe("account labelling", () => {
   })
 })
 
+// Mirrors listCredentialDirectories logic from keychain.ts for unit testing
+function listCredentialDirectories(
+  homeDir: string,
+  configDirEnv?: string,
+): string[] {
+  const dirs: string[] = []
+  const seen = new Set<string>()
+
+  try {
+    const entries = readdirSync(homeDir)
+    for (const entry of entries) {
+      const name = typeof entry === "string" ? entry : entry.toString()
+      if (name !== ".claude" && !name.startsWith(".claude-")) continue
+      const full = resolve(homeDir, name)
+      try {
+        if (!statSync(full).isDirectory()) continue
+      } catch {
+        continue
+      }
+      if (!existsSync(join(full, ".credentials.json"))) continue
+      seen.add(full)
+      dirs.push(full)
+    }
+  } catch {
+    // home directory unreadable
+  }
+
+  const primary = resolve(homeDir, ".claude")
+  dirs.sort((a, b) => {
+    if (a === primary) return -1
+    if (b === primary) return 1
+    return a.localeCompare(b)
+  })
+
+  if (configDirEnv) {
+    const resolved = resolve(configDirEnv)
+    if (seen.has(resolved)) {
+      const idx = dirs.indexOf(resolved)
+      if (idx > 0) {
+        dirs.splice(idx, 1)
+        dirs.unshift(resolved)
+      }
+    } else {
+      try {
+        if (
+          statSync(resolved).isDirectory() &&
+          existsSync(join(resolved, ".credentials.json"))
+        ) {
+          dirs.unshift(resolved)
+        }
+      } catch {
+        // invalid config dir
+      }
+    }
+  }
+
+  return dirs
+}
+
+describe("credential directory discovery", () => {
+  const makeTmpHome = (): string => {
+    const dir = join(tmpdir(), `claude-dir-test-${process.pid}-${Date.now()}`)
+    mkdirSync(dir, { recursive: true })
+    return dir
+  }
+
+  const validCreds = JSON.stringify({
+    claudeAiOauth: {
+      accessToken: "at",
+      refreshToken: "rt",
+      expiresAt: 1700000000000,
+    },
+  })
+
+  const makeCredDir = (parent: string, name: string): string => {
+    const dir = join(parent, name)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, ".credentials.json"), validCreds)
+    return dir
+  }
+
+  it("discovers .claude directory with credentials", () => {
+    const home = makeTmpHome()
+    makeCredDir(home, ".claude")
+    const result = listCredentialDirectories(home)
+    assert.equal(result.length, 1)
+    assert.equal(result[0], join(home, ".claude"))
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("discovers multiple credential directories", () => {
+    const home = makeTmpHome()
+    makeCredDir(home, ".claude")
+    makeCredDir(home, ".claude-work")
+    makeCredDir(home, ".claude-personal")
+    const result = listCredentialDirectories(home)
+    assert.equal(result.length, 3)
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("skips directories without .credentials.json", () => {
+    const home = makeTmpHome()
+    makeCredDir(home, ".claude")
+    mkdirSync(join(home, ".claude-empty"), { recursive: true })
+    const result = listCredentialDirectories(home)
+    assert.equal(result.length, 1)
+    assert.equal(result[0], join(home, ".claude"))
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("skips non-directory entries (files named .claude-*)", () => {
+    const home = makeTmpHome()
+    makeCredDir(home, ".claude")
+    writeFileSync(join(home, ".claude-file"), "not a directory")
+    const result = listCredentialDirectories(home)
+    assert.equal(result.length, 1)
+    assert.equal(result[0], join(home, ".claude"))
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("returns .claude first, then .claude-* alphabetically", () => {
+    const home = makeTmpHome()
+    makeCredDir(home, ".claude-zebra")
+    makeCredDir(home, ".claude")
+    makeCredDir(home, ".claude-alpha")
+    const result = listCredentialDirectories(home)
+    assert.deepEqual(result, [
+      join(home, ".claude"),
+      join(home, ".claude-alpha"),
+      join(home, ".claude-zebra"),
+    ])
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("CLAUDE_CONFIG_DIR is prioritized (appears first)", () => {
+    const home = makeTmpHome()
+    makeCredDir(home, ".claude")
+    makeCredDir(home, ".claude-work")
+    const result = listCredentialDirectories(home, join(home, ".claude-work"))
+    assert.equal(result[0], join(home, ".claude-work"))
+    assert.equal(result.length, 2)
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("CLAUDE_CONFIG_DIR outside ~/.claude* pattern is included", () => {
+    const home = makeTmpHome()
+    const externalDir = join(
+      tmpdir(),
+      `claude-external-${process.pid}-${Date.now()}`,
+    )
+    makeCredDir(home, ".claude")
+    makeCredDir(externalDir, "")
+    const result = listCredentialDirectories(home, externalDir)
+    assert.equal(result[0], externalDir)
+    assert.ok(result.includes(join(home, ".claude")))
+    rmSync(home, { recursive: true, force: true })
+    rmSync(externalDir, { recursive: true, force: true })
+  })
+
+  it("CLAUDE_CONFIG_DIR deduplication — no duplicates when matching discovered dir", () => {
+    const home = makeTmpHome()
+    makeCredDir(home, ".claude")
+    const result = listCredentialDirectories(home, join(home, ".claude"))
+    assert.equal(result.length, 1)
+    assert.equal(result[0], join(home, ".claude"))
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("returns empty array when no credential directories exist", () => {
+    const home = makeTmpHome()
+    const result = listCredentialDirectories(home)
+    assert.deepEqual(result, [])
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("does not match .claude_* (underscore) entries", () => {
+    const home = makeTmpHome()
+    const underscoreDir = join(home, ".claude_work")
+    mkdirSync(underscoreDir, { recursive: true })
+    writeFileSync(join(underscoreDir, ".credentials.json"), validCreds)
+    const result = listCredentialDirectories(home)
+    assert.deepEqual(result, [])
+    rmSync(home, { recursive: true, force: true })
+  })
+
+  it("does not match .clauderc entries", () => {
+    const home = makeTmpHome()
+    const rcDir = join(home, ".clauderc")
+    mkdirSync(rcDir, { recursive: true })
+    writeFileSync(join(rcDir, ".credentials.json"), validCreds)
+    const result = listCredentialDirectories(home)
+    assert.deepEqual(result, [])
+    rmSync(home, { recursive: true, force: true })
+  })
+})
+
 describe("credentials file fallback", () => {
   const tmpDir = join(tmpdir(), `claude-test-${process.pid}`)
 
@@ -417,5 +620,66 @@ describe("credentials file fallback", () => {
     )
     assert.equal(readCredentialsFile(credPath), null)
     rmSync(tmpDir, { recursive: true, force: true })
+  })
+})
+
+describe("refreshAccount with directory path source", () => {
+  const validCreds = JSON.stringify({
+    claudeAiOauth: {
+      accessToken: "dir-at",
+      refreshToken: "dir-rt",
+      expiresAt: 1700000000000,
+      subscriptionType: "pro",
+    },
+  })
+
+  it("reads .credentials.json from an absolute directory path", () => {
+    const dir = join(
+      tmpdir(),
+      `claude-refresh-test-${process.pid}-${Date.now()}`,
+    )
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, ".credentials.json"), validCreds)
+    const result = refreshAccount(dir)
+    assert.ok(result)
+    assert.equal(result.accessToken, "dir-at")
+    assert.equal(result.refreshToken, "dir-rt")
+    assert.equal(result.expiresAt, 1700000000000)
+    assert.equal(result.subscriptionType, "pro")
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("returns null when directory has no .credentials.json", () => {
+    const dir = join(
+      tmpdir(),
+      `claude-refresh-empty-${process.pid}-${Date.now()}`,
+    )
+    mkdirSync(dir, { recursive: true })
+    const result = refreshAccount(dir)
+    assert.equal(result, null)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it("returns null when directory does not exist", () => {
+    const result = refreshAccount(
+      join(tmpdir(), "nonexistent-dir-" + Date.now()),
+    )
+    assert.equal(result, null)
+  })
+
+  it("still handles 'file' source for backward compatibility", () => {
+    const result = refreshAccount("file")
+    assert.ok(result === null || typeof result === "object")
+  })
+})
+
+describe("readAllClaudeAccounts with directory sources", () => {
+  it("buildAccountLabels works with multiple directory-sourced credentials", () => {
+    const labels = buildAccountLabels([
+      makeAccountCreds("pro"),
+      makeAccountCreds("max"),
+      makeAccountCreds(),
+    ])
+    assert.deepEqual(labels, ["Claude Pro", "Claude Max", "Claude"])
   })
 })

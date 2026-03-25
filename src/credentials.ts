@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, isAbsolute, join } from "node:path"
 import {
   readAllClaudeAccounts,
   refreshAccount,
@@ -152,7 +152,21 @@ export function syncAuthJson(creds: ClaudeCredentials): void {
   }
 }
 
-function refreshViaCli(): void {
+export function buildRefreshEnv(
+  source?: string,
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {
+    ...process.env,
+    TERM: "dumb",
+  }
+  if (source && isAbsolute(source) && source !== join(homedir(), ".claude")) {
+    env.CLAUDE_CONFIG_DIR = source
+  }
+  return env
+}
+
+function refreshViaCli(source?: string): void {
+  const env = buildRefreshEnv(source)
   const maxAttempts = 2
   for (let i = 0; i < maxAttempts; i++) {
     log("refresh_started", { source: "cli", attempt: i + 1 })
@@ -160,7 +174,7 @@ function refreshViaCli(): void {
       execSync("claude -p . --model haiku", {
         timeout: 60_000,
         encoding: "utf-8",
-        env: { ...process.env, TERM: "dumb" },
+        env,
         stdio: "ignore",
       })
       log("refresh_success", { source: "cli" })
@@ -185,7 +199,7 @@ export function refreshIfNeeded(
   const creds = target.credentials
   if (creds.expiresAt > Date.now() + 60_000) return creds
 
-  refreshViaCli()
+  refreshViaCli(target.source)
   const refreshed = refreshAccount(target.source)
   if (refreshed && refreshed.expiresAt > Date.now() + 60_000) return refreshed
   return null

@@ -8,7 +8,7 @@ import {
 } from "node:fs"
 import { mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, dirname } from "node:path"
+import { join, dirname, isAbsolute } from "node:path"
 import { before, describe, it } from "node:test"
 import { pathToFileURL } from "node:url"
 import { config as modelConfig } from "./model-config.ts"
@@ -100,12 +100,22 @@ function refreshIfNeeded(
   return creds.expiresAt > nowMs + 60_000 ? "fresh" : "expired"
 }
 
+// Mirrors the sourceDescription logic in authorize()
+function getSourceDescription(source: string): string {
+  return source === "file"
+    ? "credentials file (~/.claude/.credentials.json)"
+    : isAbsolute(source)
+      ? `credentials file (${source}/.credentials.json)`
+      : "macOS Keychain"
+}
+
 // Mirrors the authorize() callback return shape
 function buildAuthorizeResult(account: Account) {
   const creds = account.credentials
+  const sourceDescription = getSourceDescription(account.source)
   return {
     url: "",
-    instructions: `Using ${account.label} — credentials loaded from macOS Keychain.`,
+    instructions: `Using ${account.label} — credentials loaded from ${sourceDescription}.`,
     method: "auto" as const,
     async callback() {
       return {
@@ -751,6 +761,29 @@ describe("auth hook — authorize callback", () => {
     assert.equal(
       (await buildAuthorizeResult(account).callback()).expires,
       1700000000000,
+    )
+  })
+})
+
+describe("getSourceDescription", () => {
+  it("returns file description for 'file' source", () => {
+    assert.equal(
+      getSourceDescription("file"),
+      "credentials file (~/.claude/.credentials.json)",
+    )
+  })
+
+  it("returns directory description for absolute paths", () => {
+    assert.equal(
+      getSourceDescription("/home/user/.claude-work"),
+      "credentials file (/home/user/.claude-work/.credentials.json)",
+    )
+  })
+
+  it("returns Keychain description for service names", () => {
+    assert.equal(
+      getSourceDescription("Claude Code-credentials"),
+      "macOS Keychain",
     )
   })
 })

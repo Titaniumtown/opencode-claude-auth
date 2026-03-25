@@ -168,6 +168,171 @@ describe("credential caching", () => {
   })
 })
 
+describe("buildRefreshEnv", () => {
+  it("sets CLAUDE_CONFIG_DIR for non-default absolute directory source", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "opencode-claude-auth-env-"))
+    const tempCredentials = join(tempDir, "credentials.ts")
+    const tempKeychain = join(tempDir, "keychain.ts")
+    const tempBetas = join(tempDir, "betas.ts")
+    const tempLogger = join(tempDir, "logger.ts")
+    const sourceCredentials = await readFile(
+      new URL("./credentials.ts", import.meta.url),
+      "utf8",
+    )
+    const rewritten = sourceCredentials.replace(
+      /from\s+["']\.\/(\w+)\.js["']/g,
+      'from "./$1.ts"',
+    )
+
+    await writeFile(
+      tempKeychain,
+      `export function readAllClaudeAccounts() { return [] }
+export function refreshAccount() { return null }`,
+      "utf8",
+    )
+    await writeFile(
+      tempBetas,
+      `export function resetExcludedBetas() {}\n`,
+      "utf8",
+    )
+    await writeFile(
+      tempLogger,
+      `export function log() {}\nexport function initLogger() {}\nexport function closeLogger() {}\n`,
+      "utf8",
+    )
+    await writeFile(tempCredentials, rewritten, "utf8")
+
+    const mod = await import(pathToFileURL(tempCredentials).href)
+
+    const env = mod.buildRefreshEnv("/opt/custom-claude-config")
+    assert.equal(env.TERM, "dumb")
+    assert.equal(env.CLAUDE_CONFIG_DIR, "/opt/custom-claude-config")
+  })
+
+  it("does NOT set CLAUDE_CONFIG_DIR for default ~/.claude directory", async () => {
+    const { homedir } = await import("node:os")
+    const defaultDir = join(homedir(), ".claude")
+
+    const tempDir = await mkdtemp(join(tmpdir(), "opencode-claude-auth-env2-"))
+    const tempCredentials = join(tempDir, "credentials.ts")
+    const tempKeychain = join(tempDir, "keychain.ts")
+    const tempBetas = join(tempDir, "betas.ts")
+    const tempLogger = join(tempDir, "logger.ts")
+    const sourceCredentials = await readFile(
+      new URL("./credentials.ts", import.meta.url),
+      "utf8",
+    )
+    const rewritten = sourceCredentials.replace(
+      /from\s+["']\.\/(\w+)\.js["']/g,
+      'from "./$1.ts"',
+    )
+
+    await writeFile(
+      tempKeychain,
+      `export function readAllClaudeAccounts() { return [] }
+export function refreshAccount() { return null }`,
+      "utf8",
+    )
+    await writeFile(
+      tempBetas,
+      `export function resetExcludedBetas() {}\n`,
+      "utf8",
+    )
+    await writeFile(
+      tempLogger,
+      `export function log() {}\nexport function initLogger() {}\nexport function closeLogger() {}\n`,
+      "utf8",
+    )
+    await writeFile(tempCredentials, rewritten, "utf8")
+
+    const mod = await import(pathToFileURL(tempCredentials).href)
+
+    const env = mod.buildRefreshEnv(defaultDir)
+    assert.equal(env.TERM, "dumb")
+    assert.equal(env.CLAUDE_CONFIG_DIR, undefined)
+  })
+
+  it("does NOT set CLAUDE_CONFIG_DIR for 'file' source type", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "opencode-claude-auth-env3-"))
+    const tempCredentials = join(tempDir, "credentials.ts")
+    const tempKeychain = join(tempDir, "keychain.ts")
+    const tempBetas = join(tempDir, "betas.ts")
+    const tempLogger = join(tempDir, "logger.ts")
+    const sourceCredentials = await readFile(
+      new URL("./credentials.ts", import.meta.url),
+      "utf8",
+    )
+    const rewritten = sourceCredentials.replace(
+      /from\s+["']\.\/(\w+)\.js["']/g,
+      'from "./$1.ts"',
+    )
+
+    await writeFile(
+      tempKeychain,
+      `export function readAllClaudeAccounts() { return [] }
+export function refreshAccount() { return null }`,
+      "utf8",
+    )
+    await writeFile(
+      tempBetas,
+      `export function resetExcludedBetas() {}\n`,
+      "utf8",
+    )
+    await writeFile(
+      tempLogger,
+      `export function log() {}\nexport function initLogger() {}\nexport function closeLogger() {}\n`,
+      "utf8",
+    )
+    await writeFile(tempCredentials, rewritten, "utf8")
+
+    const mod = await import(pathToFileURL(tempCredentials).href)
+
+    const env = mod.buildRefreshEnv("file")
+    assert.equal(env.TERM, "dumb")
+    assert.equal(env.CLAUDE_CONFIG_DIR, undefined)
+  })
+
+  it("does NOT set CLAUDE_CONFIG_DIR when source is undefined", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "opencode-claude-auth-env4-"))
+    const tempCredentials = join(tempDir, "credentials.ts")
+    const tempKeychain = join(tempDir, "keychain.ts")
+    const tempBetas = join(tempDir, "betas.ts")
+    const tempLogger = join(tempDir, "logger.ts")
+    const sourceCredentials = await readFile(
+      new URL("./credentials.ts", import.meta.url),
+      "utf8",
+    )
+    const rewritten = sourceCredentials.replace(
+      /from\s+["']\.\/(\w+)\.js["']/g,
+      'from "./$1.ts"',
+    )
+
+    await writeFile(
+      tempKeychain,
+      `export function readAllClaudeAccounts() { return [] }
+export function refreshAccount() { return null }`,
+      "utf8",
+    )
+    await writeFile(
+      tempBetas,
+      `export function resetExcludedBetas() {}\n`,
+      "utf8",
+    )
+    await writeFile(
+      tempLogger,
+      `export function log() {}\nexport function initLogger() {}\nexport function closeLogger() {}\n`,
+      "utf8",
+    )
+    await writeFile(tempCredentials, rewritten, "utf8")
+
+    const mod = await import(pathToFileURL(tempCredentials).href)
+
+    const env = mod.buildRefreshEnv(undefined)
+    assert.equal(env.TERM, "dumb")
+    assert.equal(env.CLAUDE_CONFIG_DIR, undefined)
+  })
+})
+
 describe("syncAuthJson file permissions", () => {
   it("writes auth.json with mode 0o600", async () => {
     if (process.platform === "win32") return // Windows doesn't support Unix permissions

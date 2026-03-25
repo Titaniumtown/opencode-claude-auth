@@ -1,4 +1,5 @@
 import type { Plugin } from "@opencode-ai/plugin"
+import { isAbsolute } from "node:path"
 import { config } from "./model-config.ts"
 import { readAllClaudeAccounts, type ClaudeAccount } from "./keychain.ts"
 import { initLogger, log } from "./logger.ts"
@@ -396,7 +397,9 @@ const plugin: Plugin = async () => {
             const sourceDescription =
               chosen.source === "file"
                 ? "credentials file (~/.claude/.credentials.json)"
-                : "macOS Keychain"
+                : isAbsolute(chosen.source)
+                  ? `credentials file (${chosen.source}/.credentials.json)`
+                  : "macOS Keychain"
 
             return {
               url: "",
