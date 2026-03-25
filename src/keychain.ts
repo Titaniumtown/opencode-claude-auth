@@ -189,7 +189,7 @@ function listCredentialDirectories(): string[] {
   try {
     const entries = readdirSync(home)
     for (const entry of entries) {
-      const name = typeof entry === "string" ? entry : entry.toString()
+      const name = String(entry)
       if (name !== ".claude" && !name.startsWith(".claude-")) continue
       const full = resolve(home, name)
       try {
