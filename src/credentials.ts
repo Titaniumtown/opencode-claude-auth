@@ -161,6 +161,8 @@ export function buildRefreshEnv(
   }
   if (source && isAbsolute(source) && source !== join(homedir(), ".claude")) {
     env.CLAUDE_CONFIG_DIR = source
+  } else {
+    env.CLAUDE_CONFIG_DIR = undefined
   }
   return env
 }

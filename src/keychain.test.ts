@@ -673,7 +673,7 @@ describe("refreshAccount with directory path source", () => {
   })
 })
 
-describe("readAllClaudeAccounts with directory sources", () => {
+describe("account labelling with directory-sourced credentials", () => {
   it("buildAccountLabels works with multiple directory-sourced credentials", () => {
     const labels = buildAccountLabels([
       makeAccountCreds("pro"),

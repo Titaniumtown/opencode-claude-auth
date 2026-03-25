@@ -252,6 +252,65 @@ export function refreshAccount() { return null }`,
     assert.equal(env.CLAUDE_CONFIG_DIR, undefined)
   })
 
+  it("clears inherited CLAUDE_CONFIG_DIR when refreshing default ~/.claude account", async () => {
+    const { homedir } = await import("node:os")
+    const defaultDir = join(homedir(), ".claude")
+
+    const tempDir = await mkdtemp(
+      join(tmpdir(), "opencode-claude-auth-env-inherit-"),
+    )
+    const tempCredentials = join(tempDir, "credentials.ts")
+    const tempKeychain = join(tempDir, "keychain.ts")
+    const tempBetas = join(tempDir, "betas.ts")
+    const tempLogger = join(tempDir, "logger.ts")
+    const sourceCredentials = await readFile(
+      new URL("./credentials.ts", import.meta.url),
+      "utf8",
+    )
+    const rewritten = sourceCredentials.replace(
+      /from\s+["']\.\/(\w+)\.js["']/g,
+      'from "./$1.ts"',
+    )
+
+    await writeFile(
+      tempKeychain,
+      `export function readAllClaudeAccounts() { return [] }
+export function refreshAccount() { return null }`,
+      "utf8",
+    )
+    await writeFile(
+      tempBetas,
+      `export function resetExcludedBetas() {}\n`,
+      "utf8",
+    )
+    await writeFile(
+      tempLogger,
+      `export function log() {}\nexport function initLogger() {}\nexport function closeLogger() {}\n`,
+      "utf8",
+    )
+    await writeFile(tempCredentials, rewritten, "utf8")
+
+    const mod = await import(pathToFileURL(tempCredentials).href)
+
+    const savedConfigDir = process.env.CLAUDE_CONFIG_DIR
+    process.env.CLAUDE_CONFIG_DIR = "/some/other/dir"
+    try {
+      const env = mod.buildRefreshEnv(defaultDir)
+      assert.equal(env.TERM, "dumb")
+      assert.equal(
+        env.CLAUDE_CONFIG_DIR,
+        undefined,
+        "inherited CLAUDE_CONFIG_DIR should be cleared for default account",
+      )
+    } finally {
+      if (savedConfigDir === undefined) {
+        delete process.env.CLAUDE_CONFIG_DIR
+      } else {
+        process.env.CLAUDE_CONFIG_DIR = savedConfigDir
+      }
+    }
+  })
+
   it("does NOT set CLAUDE_CONFIG_DIR for 'file' source type", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "opencode-claude-auth-env3-"))
     const tempCredentials = join(tempDir, "credentials.ts")
