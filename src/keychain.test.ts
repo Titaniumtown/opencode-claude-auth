@@ -11,7 +11,11 @@ import {
 import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { tmpdir } from "node:os"
-import { buildAccountLabels, refreshAccount } from "./keychain.ts"
+import {
+  buildAccountLabels,
+  readAllClaudeAccounts,
+  refreshAccount,
+} from "./keychain.ts"
 
 // Mirrors the parseCredentials logic from keychain.ts for unit testing
 function parseCredentials(raw: string): {
@@ -681,5 +685,97 @@ describe("account labelling with directory-sourced credentials", () => {
       makeAccountCreds(),
     ])
     assert.deepEqual(labels, ["Claude Pro", "Claude Max", "Claude"])
+  })
+})
+
+const makeCredsJson = (sub: string): string =>
+  JSON.stringify({
+    claudeAiOauth: {
+      accessToken: "at-" + sub,
+      refreshToken: "rt-" + sub,
+      expiresAt: 9999999999999,
+      subscriptionType: sub,
+    },
+  })
+
+describe("readAllClaudeAccounts integration (Linux)", () => {
+  it("discovers multiple credential directories via real function with temp HOME", () => {
+    const tempHome = join(
+      tmpdir(),
+      `claude-integration-${process.pid}-${Date.now()}`,
+    )
+    mkdirSync(join(tempHome, ".claude"), { recursive: true })
+    writeFileSync(
+      join(tempHome, ".claude", ".credentials.json"),
+      makeCredsJson("pro"),
+    )
+    mkdirSync(join(tempHome, ".claude-work"), { recursive: true })
+    writeFileSync(
+      join(tempHome, ".claude-work", ".credentials.json"),
+      makeCredsJson("max"),
+    )
+
+    const originalHome = process.env.HOME
+    try {
+      process.env.HOME = tempHome
+      const accounts = readAllClaudeAccounts()
+
+      assert.equal(accounts.length, 2)
+      assert.ok(accounts[0].source.endsWith("/.claude"))
+      assert.ok(accounts[1].source.endsWith("/.claude-work"))
+      assert.equal(accounts[0].label, "Claude Pro")
+      assert.equal(accounts[1].label, "Claude Max")
+      assert.notEqual(accounts[0].source, "file")
+      assert.notEqual(accounts[1].source, "file")
+      assert.ok(accounts[0].source.startsWith("/"))
+      assert.ok(accounts[1].source.startsWith("/"))
+    } finally {
+      if (originalHome === undefined) {
+        delete process.env.HOME
+      } else {
+        process.env.HOME = originalHome
+      }
+      rmSync(tempHome, { recursive: true, force: true })
+    }
+  })
+
+  it("CLAUDE_CONFIG_DIR account appears first", () => {
+    const tempHome = join(
+      tmpdir(),
+      `claude-configdir-${process.pid}-${Date.now()}`,
+    )
+    mkdirSync(join(tempHome, ".claude"), { recursive: true })
+    writeFileSync(
+      join(tempHome, ".claude", ".credentials.json"),
+      makeCredsJson("pro"),
+    )
+    mkdirSync(join(tempHome, ".claude-work"), { recursive: true })
+    writeFileSync(
+      join(tempHome, ".claude-work", ".credentials.json"),
+      makeCredsJson("max"),
+    )
+
+    const originalHome = process.env.HOME
+    const originalConfigDir = process.env.CLAUDE_CONFIG_DIR
+    try {
+      process.env.HOME = tempHome
+      process.env.CLAUDE_CONFIG_DIR = join(tempHome, ".claude-work")
+      const accounts = readAllClaudeAccounts()
+
+      assert.ok(accounts[0].source.endsWith("/.claude-work"))
+      assert.equal(accounts[0].label, "Claude Max")
+    } finally {
+      if (originalHome === undefined) {
+        delete process.env.HOME
+      } else {
+        process.env.HOME = originalHome
+      }
+      if (originalConfigDir === undefined) {
+        delete process.env.CLAUDE_CONFIG_DIR
+      } else {
+        process.env.CLAUDE_CONFIG_DIR = originalConfigDir
+      }
+      rmSync(tempHome, { recursive: true, force: true })
+    }
   })
 })
